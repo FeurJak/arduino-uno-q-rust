@@ -1,0 +1,3 @@
+# Custom west commands for Arduino Uno Q development
+# Currently empty - can be extended for custom flash/debug commands
+west-commands: []

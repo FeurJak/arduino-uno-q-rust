@@ -1,0 +1,22 @@
+# Build artifacts
+build/
+output/
+target/
+
+# Docker state
+.docker-image-built
+
+# IDE and editor files
+.idea/
+.vscode/
+*.swp
+*.swo
+*~
+
+# OS files
+.DS_Store
+Thumbs.db
+
+# Git
+.git/
+.gitignore

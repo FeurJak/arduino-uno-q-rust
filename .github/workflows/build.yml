@@ -1,0 +1,124 @@
+# CI Build Workflow for Arduino Uno Q Rust Applications
+#
+# This workflow builds the Rust/Zephyr application for the Arduino Uno Q board.
+# It runs on every push and pull request, and produces build artifacts.
+#
+# The build runs in a Docker container with the complete Zephyr toolchain,
+# making it fully reproducible across different environments.
+
+name: Build
+
+on:
+  push:
+    branches: [main, develop]
+    tags: ['v*']
+  pull_request:
+    branches: [main, develop]
+  workflow_dispatch:  # Allow manual triggering
+
+env:
+  BOARD: arduino_uno_q
+  IMAGE_NAME: arduino-uno-q-rust
+
+jobs:
+  build:
+    name: Build Firmware
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Docker Buildx
+        uses: docker/setup-buildx-action@v3
+
+      - name: Cache Docker layers
+        uses: actions/cache@v4
+        with:
+          path: /tmp/.buildx-cache
+          key: ${{ runner.os }}-buildx-${{ hashFiles('docker/Dockerfile') }}
+          restore-keys: |
+            ${{ runner.os }}-buildx-
+
+      - name: Build Docker image
+        uses: docker/build-push-action@v5
+        with:
+          context: ./docker
+          file: ./docker/Dockerfile
+          push: false
+          load: true
+          tags: ${{ env.IMAGE_NAME }}:latest
+          cache-from: type=local,src=/tmp/.buildx-cache
+          cache-to: type=local,dest=/tmp/.buildx-cache-new,mode=max
+
+      - name: Build firmware
+        run: |
+          mkdir -p output
+          docker run --rm \
+            -v "${{ github.workspace }}/app:/app:ro" \
+            -v "${{ github.workspace }}/output:/output" \
+            ${{ env.IMAGE_NAME }}:latest \
+            /bin/bash -c '
+              set -e
+              echo "Building for ${{ env.BOARD }}..."
+              west build -p auto -b ${{ env.BOARD }} /app -d /tmp/build
+              echo "Copying artifacts..."
+              cp /tmp/build/zephyr/zephyr.elf /output/
+              cp /tmp/build/zephyr/zephyr.bin /output/ 2>/dev/null || true
+              cp /tmp/build/zephyr/zephyr.hex /output/ 2>/dev/null || true
+              echo "Build complete!"
+              ls -la /output/
+            '
+
+      - name: Upload firmware artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: firmware-${{ github.sha }}
+          path: |
+            output/zephyr.elf
+            output/zephyr.bin
+            output/zephyr.hex
+          retention-days: 30
+
+      - name: Upload firmware for release
+        if: startsWith(github.ref, 'refs/tags/v')
+        uses: actions/upload-artifact@v4
+        with:
+          name: firmware-${{ github.ref_name }}
+          path: |
+            output/zephyr.elf
+            output/zephyr.bin
+            output/zephyr.hex
+          retention-days: 90
+
+      # Move cache to prevent cache growth
+      - name: Move cache
+        run: |
+          rm -rf /tmp/.buildx-cache
+          mv /tmp/.buildx-cache-new /tmp/.buildx-cache
+
+  # Create release with firmware when a tag is pushed
+  release:
+    name: Create Release
+    needs: build
+    runs-on: ubuntu-latest
+    if: startsWith(github.ref, 'refs/tags/v')
+
+    permissions:
+      contents: write
+
+    steps:
+      - name: Download firmware
+        uses: actions/download-artifact@v4
+        with:
+          name: firmware-${{ github.ref_name }}
+          path: firmware
+
+      - name: Create Release
+        uses: softprops/action-gh-release@v1
+        with:
+          files: |
+            firmware/zephyr.elf
+            firmware/zephyr.bin
+            firmware/zephyr.hex
+          generate_release_notes: true

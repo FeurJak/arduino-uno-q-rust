@@ -1,0 +1,22 @@
+/*
+ * Device Tree Overlay for Arduino Uno Q RGB LED Demo
+ * 
+ * This overlay exposes all 6 LED channels (2 RGB LEDs) as aliases
+ * for use by the Rust application.
+ * 
+ * LED3 (near USB): Red (PH10), Green (PH11), Blue (PH12)
+ * LED4 (near edge): Red (PH13), Green (PH14), Blue (PH15)
+ */
+
+/ {
+	aliases {
+		/* LED3 RGB channels */
+		led0 = &led3_green;
+		led1 = &led3_red;
+		led2 = &led3_blue;
+		/* LED4 RGB channels */
+		led3 = &led4_green;
+		led4 = &led4_red;
+		led5 = &led4_blue;
+	};
+};

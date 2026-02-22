@@ -1,0 +1,40 @@
+# West Manifest for Arduino Uno Q Rust Development
+#
+# This manifest sets up a Zephyr workspace with Rust language support
+# for developing applications for the Arduino Uno Q (STM32U585).
+#
+# Usage:
+#   west init -l .
+#   west update
+#   west build -b arduino_uno_q app
+
+manifest:
+  version: "1.0"
+
+  remotes:
+    - name: zephyrproject-rtos
+      url-base: https://github.com/zephyrproject-rtos
+
+  defaults:
+    remote: zephyrproject-rtos
+
+  projects:
+    # Zephyr RTOS - main project
+    - name: zephyr
+      revision: v4.0.0
+      import:
+        # Only import necessary HAL modules to reduce workspace size
+        name-allowlist:
+          - cmsis
+          - cmsis_6
+          - hal_stm32
+          - picolibc
+
+    # Rust language support for Zephyr
+    - name: zephyr-lang-rust
+      revision: main
+      path: modules/lib/zephyr-lang-rust
+
+  self:
+    path: app
+    west-commands: scripts/west-commands.yml

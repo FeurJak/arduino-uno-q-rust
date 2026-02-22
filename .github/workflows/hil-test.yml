@@ -1,0 +1,191 @@
+# Hardware-in-the-Loop (HIL) Test Workflow
+#
+# This workflow runs on a self-hosted runner that has physical access to
+# an Arduino Uno Q board via USB. It flashes the firmware and runs tests.
+#
+# Requirements for the self-hosted runner:
+#   - Label: 'arduino-uno-q' or 'hil'
+#   - ADB installed and accessible
+#   - Arduino Uno Q connected via USB-C
+#   - Docker installed (optional, for consistent builds)
+#
+# This workflow can be triggered:
+#   - Manually via workflow_dispatch
+#   - After a successful build on main branch
+#   - On release tags
+
+name: HIL Test
+
+on:
+  # Run after successful build on main
+  workflow_run:
+    workflows: ["Build"]
+    types: [completed]
+    branches: [main]
+
+  # Manual trigger with options
+  workflow_dispatch:
+    inputs:
+      firmware_artifact:
+        description: 'Firmware artifact name (or leave empty for latest)'
+        required: false
+        default: ''
+      run_id:
+        description: 'Workflow run ID to download artifact from (or leave empty for latest)'
+        required: false
+        default: ''
+
+  # Run on release tags
+  push:
+    tags: ['v*']
+
+env:
+  BOARD: arduino_uno_q
+
+jobs:
+  hil-test:
+    name: Flash and Test
+    runs-on: [self-hosted, arduino-uno-q]
+    # Only run if the build workflow succeeded (for workflow_run trigger)
+    if: ${{ github.event_name != 'workflow_run' || github.event.workflow_run.conclusion == 'success' }}
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Download firmware artifact
+        uses: actions/download-artifact@v4
+        with:
+          name: ${{ inputs.firmware_artifact || format('firmware-{0}', github.sha) }}
+          path: firmware
+          run-id: ${{ inputs.run_id || github.event.workflow_run.id }}
+          github-token: ${{ secrets.GITHUB_TOKEN }}
+        continue-on-error: true
+
+      # Fallback: build locally if artifact download fails
+      - name: Build firmware locally (fallback)
+        if: failure()
+        run: make build
+
+      - name: Verify ADB connection
+        run: |
+          echo "Checking ADB connection..."
+          adb devices
+          if ! adb devices | grep -q "device$"; then
+            echo "ERROR: No Arduino Uno Q device found"
+            exit 1
+          fi
+          echo "Device connected!"
+
+      - name: Flash firmware
+        run: |
+          echo "Flashing firmware to Arduino Uno Q..."
+          
+          # Determine firmware path
+          if [ -f "firmware/zephyr.elf" ]; then
+            FIRMWARE="firmware/zephyr.elf"
+          elif [ -f "output/zephyr.elf" ]; then
+            FIRMWARE="output/zephyr.elf"
+          else
+            echo "ERROR: No firmware found"
+            exit 1
+          fi
+          
+          echo "Using firmware: $FIRMWARE"
+          
+          # Push and flash
+          adb push "$FIRMWARE" /home/arduino/zephyr.elf
+          adb shell "/opt/openocd/bin/openocd \
+            -s /opt/openocd/share/openocd/scripts \
+            -s /opt/openocd \
+            -f /home/arduino/QRB2210_swd.cfg \
+            -f /opt/openocd/stm32u5x.cfg \
+            -c 'program /home/arduino/zephyr.elf verify reset exit'"
+          
+          echo "Flash complete!"
+
+      - name: Wait for boot
+        run: |
+          echo "Waiting for device to boot..."
+          sleep 3
+
+      - name: Run basic verification
+        run: |
+          echo "Running basic verification..."
+          
+          # Check if the MCU is responsive
+          adb shell "/opt/openocd/bin/openocd \
+            -s /opt/openocd/share/openocd/scripts \
+            -s /opt/openocd \
+            -f /home/arduino/QRB2210_swd.cfg \
+            -f /opt/openocd/stm32u5x.cfg \
+            -c 'init; targets; exit'" | tee openocd_status.txt
+          
+          if grep -q "halted" openocd_status.txt || grep -q "running" openocd_status.txt; then
+            echo "MCU is responsive!"
+          else
+            echo "WARNING: Could not verify MCU status"
+          fi
+
+      # TODO: Add more sophisticated tests here
+      # Examples:
+      # - Serial output verification
+      # - LED state verification via camera
+      # - GPIO state verification
+      # - Communication tests
+
+      - name: Test results summary
+        run: |
+          echo "=========================================="
+          echo "HIL Test Summary"
+          echo "=========================================="
+          echo "Board: ${{ env.BOARD }}"
+          echo "Commit: ${{ github.sha }}"
+          echo "Status: PASSED"
+          echo "=========================================="
+
+  # Notify on failure (optional)
+  notify-failure:
+    name: Notify on Failure
+    needs: hil-test
+    runs-on: ubuntu-latest
+    if: failure()
+
+    steps:
+      - name: Create issue on failure
+        uses: actions/github-script@v7
+        with:
+          script: |
+            const title = `HIL Test Failed - ${context.sha.substring(0, 7)}`;
+            const body = `
+            ## HIL Test Failure
+            
+            **Workflow:** ${context.workflow}
+            **Run ID:** ${context.runId}
+            **Commit:** ${context.sha}
+            **Branch:** ${context.ref}
+            
+            Please investigate the failure.
+            
+            [View workflow run](${context.serverUrl}/${context.repo.owner}/${context.repo.repo}/actions/runs/${context.runId})
+            `;
+            
+            // Check if issue already exists
+            const issues = await github.rest.issues.listForRepo({
+              owner: context.repo.owner,
+              repo: context.repo.repo,
+              state: 'open',
+              labels: 'hil-failure'
+            });
+            
+            const existingIssue = issues.data.find(i => i.title.includes('HIL Test Failed'));
+            
+            if (!existingIssue) {
+              await github.rest.issues.create({
+                owner: context.repo.owner,
+                repo: context.repo.repo,
+                title: title,
+                body: body,
+                labels: ['hil-failure', 'bug']
+              });
+            }

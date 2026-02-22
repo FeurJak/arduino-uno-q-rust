@@ -1,0 +1,46 @@
+# Build artifacts
+output/
+build/
+app/output/
+app/build/
+app/target/
+
+# Docker state
+.docker-image-built
+app/.docker-image-built
+
+# Zephyr build artifacts
+*.elf
+*.bin
+*.hex
+*.map
+
+# Rust
+target/
+Cargo.lock
+!app/Cargo.lock
+
+# Python
+__pycache__/
+*.py[cod]
+.venv/
+venv/
+
+# IDE and editors
+.idea/
+.vscode/
+*.swp
+*.swo
+*~
+.*.sw?
+
+# OS files
+.DS_Store
+Thumbs.db
+
+# West workspace (generated when using west init)
+.west/
+zephyr/
+modules/
+bootloader/
+tools/
